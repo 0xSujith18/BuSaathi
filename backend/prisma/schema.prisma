@@ -1,0 +1,286 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  STUDENT
+  DRIVER
+  ADMIN
+}
+
+enum TripStatus {
+  NOT_STARTED
+  ON_ROUTE
+  APPROACHING_STOP
+  DELAYED
+  LOCATION_UNAVAILABLE
+  COMPLETED
+}
+
+enum TripDirection {
+  PICKUP
+  DROP
+}
+
+enum PickupRequestStatus {
+  PENDING
+  MONITORING
+  ANNOUNCED
+  ACKNOWLEDGED
+  ACCEPTED
+  REJECTED
+  CANCELLED
+  COMPLETED
+  EXPIRED
+}
+
+enum VoiceLanguage {
+  ENGLISH
+  TAMIL
+}
+
+enum VoiceAnnouncementStatus {
+  QUEUED
+  DELIVERED
+  FAILED
+}
+
+enum NotificationType {
+  TRIP_STARTED
+  BUS_APPROACHING
+  BUS_ARRIVED
+  REQUEST_SUBMITTED
+  REQUEST_ACCEPTED
+  REQUEST_REJECTED
+  REQUEST_COMPLETED
+  REQUEST_EXPIRED
+  SYSTEM
+}
+
+model User {
+  id             String   @id @default(cuid())
+  name           String
+  email          String   @unique
+  passwordHash   String
+  role           Role
+  phone          String?
+  registerNumber String?  @unique
+  department     String?
+  year           Int?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  driverProfile       DriverProfile?
+  studentAssignment   StudentAssignment?
+  assignedBus         Bus?                 @relation("BusAssignedDriver")
+  drivenTrips         Trip[]               @relation("TripDriver")
+  pickupRequests      PickupRequest[]
+  notifications       Notification[]
+  passwordResetTokens PasswordResetToken[]
+
+  @@index([role, isActive])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model DriverProfile {
+  id                String        @id @default(cuid())
+  userId            String        @unique
+  employeeId        String?       @unique
+  preferredLanguage VoiceLanguage @default(ENGLISH)
+  isAvailable       Boolean       @default(true)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Route {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  stops              Stop[]
+  buses              Bus[]
+  studentAssignments StudentAssignment[]
+  trips              Trip[]
+}
+
+model Stop {
+  id        String   @id @default(cuid())
+  routeId   String
+  name      String
+  latitude  Float
+  longitude Float
+  sequence  Int
+  createdAt DateTime @default(now())
+
+  route              Route               @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  studentAssignments StudentAssignment[]
+  pickupRequests     PickupRequest[]
+
+  @@unique([routeId, sequence])
+  @@index([routeId, sequence])
+}
+
+model Bus {
+  id               String   @id @default(cuid())
+  number           String   @unique
+  plate            String   @unique
+  capacity         Int      @default(50)
+  assignedDriverId String?  @unique
+  assignedRouteId  String?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  assignedDriver     User?               @relation("BusAssignedDriver", fields: [assignedDriverId], references: [id], onDelete: SetNull)
+  assignedRoute      Route?              @relation(fields: [assignedRouteId], references: [id], onDelete: SetNull)
+  studentAssignments StudentAssignment[]
+  trips              Trip[]
+
+  @@index([assignedRouteId, isActive])
+}
+
+model StudentAssignment {
+  id         String   @id @default(cuid())
+  studentId  String   @unique
+  busId      String
+  routeId    String
+  stopId     String
+  assignedAt DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  student User  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  bus     Bus   @relation(fields: [busId], references: [id], onDelete: Restrict)
+  route   Route @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  stop    Stop  @relation(fields: [stopId], references: [id], onDelete: Restrict)
+
+  @@index([busId])
+  @@index([routeId, stopId])
+}
+
+model Trip {
+  id                   String        @id @default(cuid())
+  busId                String
+  driverId             String
+  routeId              String
+  status               TripStatus    @default(ON_ROUTE)
+  previousActiveStatus TripStatus?
+  direction            TripDirection @default(PICKUP)
+  boardedCount         Int           @default(0)
+  latestLatitude       Float?
+  latestLongitude      Float?
+  latestAccuracyM      Float?
+  lastLocationAt       DateTime?
+  currentStopIndex     Int           @default(0)
+  nextStopIndex        Int?
+  distToNextM          Float?
+  etaMin               Int?
+  estimatedSpeedMps    Float?
+  startedAt            DateTime      @default(now())
+  endedAt              DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  bus                Bus                 @relation(fields: [busId], references: [id], onDelete: Restrict)
+  driver             User                @relation("TripDriver", fields: [driverId], references: [id], onDelete: Restrict)
+  route              Route               @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  locationPings      LocationPing[]
+  pickupRequests     PickupRequest[]
+  voiceAnnouncements VoiceAnnouncement[]
+
+  @@index([busId, status])
+  @@index([driverId, startedAt(sort: Desc)])
+  @@index([status, lastLocationAt])
+}
+
+model LocationPing {
+  id         String   @id @default(cuid())
+  tripId     String
+  latitude   Float
+  longitude  Float
+  accuracyM  Float
+  recordedAt DateTime @default(now())
+
+  trip Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([tripId, recordedAt(sort: Desc)])
+  @@index([recordedAt])
+}
+
+model PickupRequest {
+  id           String              @id @default(cuid())
+  studentId    String
+  tripId       String
+  stopId       String
+  status       PickupRequestStatus @default(PENDING)
+  createdAt    DateTime            @default(now())
+  expiresAt    DateTime
+  monitoringAt DateTime?
+  preparedAt   DateTime?
+  announcedAt  DateTime?
+  respondedAt  DateTime?
+  completedAt  DateTime?
+  updatedAt    DateTime            @updatedAt
+
+  student            User                @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  trip               Trip                @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  stop               Stop                @relation(fields: [stopId], references: [id], onDelete: Restrict)
+  voiceAnnouncements VoiceAnnouncement[]
+
+  @@index([tripId, status])
+  @@index([studentId, createdAt(sort: Desc)])
+  @@index([status, expiresAt])
+}
+
+model VoiceAnnouncement {
+  id               String                  @id @default(cuid())
+  tripId           String
+  pickupRequestId  String
+  language         VoiceLanguage
+  announcementText String
+  triggerDistanceM Float
+  status           VoiceAnnouncementStatus @default(QUEUED)
+  createdAt        DateTime                @default(now())
+
+  trip          Trip          @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  pickupRequest PickupRequest @relation(fields: [pickupRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([pickupRequestId, language])
+  @@index([tripId, createdAt(sort: Desc)])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  title     String
+  message   String
+  type      NotificationType
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt(sort: Desc)])
+}
